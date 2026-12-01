@@ -1,0 +1,47 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(terraform apply*)",
+      "Bash(terraform -chdir=* apply*)",
+      "Bash(terraform destroy*)",
+      "Bash(terraform -chdir=* destroy*)",
+      "Bash(terraform state rm*)",
+      "Bash(terraform -chdir=* state rm*)",
+      "Bash(terraform state mv*)",
+      "Bash(terraform -chdir=* state mv*)",
+      "Bash(terraform state push*)",
+      "Bash(terraform -chdir=* state push*)",
+      "Bash(terraform import*)",
+      "Bash(terraform -chdir=* import*)",
+      "Bash(terraform taint*)",
+      "Bash(terraform -chdir=* taint*)",
+      "Bash(terraform force-unlock*)",
+      "Bash(terraform -chdir=* force-unlock*)",
+      "Bash(kubectl delete*)",
+      "Bash(kubectl * delete*)",
+      "Bash(ansible-vault*)",
+      "Bash(git push --force*)",
+      "Bash(git push -f*)",
+
+      "Read(**/*.tfvars)",
+      "Read(**/*.tfvars.json)",
+      "Read(**/*.tfstate)",
+      "Read(**/*.tfstate.*)",
+      "Read(**/.env)",
+      "Read(**/.env.*)",
+      "Read(**/vault.yml)",
+      "Read(**/vault.yaml)",
+      "Read(**/*vault*.yml)",
+      "Edit(**/*.tfvars)",
+      "Edit(**/*.tfvars.json)",
+      "Edit(**/*.tfstate)",
+      "Edit(**/.env)",
+      "Edit(**/.env.*)",
+      "Edit(**/*vault*.yml)"
+    ],
+    "ask": [
+      "Bash(ansible-playbook*)",
+      "Bash(git push*)"
+    ]
+  }
+}
