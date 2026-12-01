@@ -16,6 +16,7 @@ resource "proxmox_virtual_environment_vm" "this" {
     file_format  = "raw"
     interface    = "scsi0"
     size         = var.disk_gb
+    import_from  = var.image_file_id
   }
 
   network_device {
@@ -33,6 +34,7 @@ resource "proxmox_virtual_environment_vm" "this" {
     ip_config {
       ipv4 {
         address = var.ipv4_cidr
+        gateway = var.gateway
       }
     }
   }
