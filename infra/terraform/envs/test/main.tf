@@ -1,5 +1,5 @@
 locals {
-  image_file_id  = "local:import/noble-20240423.img"
+  image_file_id  = "local:import/noble-20261017.qcow2"
   gateway        = "192.168.1.1"
   ssh_public_key = file("~/.ssh/id_ed25519.pub")
 

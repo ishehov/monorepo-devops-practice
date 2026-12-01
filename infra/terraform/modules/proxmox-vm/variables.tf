@@ -9,8 +9,13 @@ variable "vm_id" {
 }
 
 variable "ipv4_cidr" {
-  description = "Proxmox VM іtatic IPv4 address with prefix"
+  description = "Proxmox VM static IPv4 address with prefix"
   type        = string
+
+  validation {
+    condition     = can(cidrhost(var.ipv4_cidr, 0))
+    error_message = "ipv4_cidr must look like 192.168.1.200/24."
+  }
 }
 
 variable "gateway" {
