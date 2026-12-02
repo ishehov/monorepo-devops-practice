@@ -15,16 +15,23 @@ if ! out=$(terraform fmt -no-color "$file" 2>&1); then
   exit 2
 fi
 
-if [[ ! -d "$dir/.terraform" ]]; then
+init() {
   if ! out=$(terraform -chdir="$dir" init -backend=false -input=false -no-color 2>&1); then
     printf 'terraform init -backend=false failed in %s:\n%s\n' "$dir" "$out" >&2
     exit 2
   fi
-fi
+}
 
-if ! out=$(terraform -chdir="$dir" validate -no-color 2>&1); then
-  printf 'terraform validate failed in %s:\n%s\n' "$dir" "$out" >&2
-  exit 2
+[[ -d "$dir/.terraform" ]] || init
+
+# A stale .terraform/ (e.g. missing lock file or new provider) fails validate:
+# init once and retry before reporting.
+if ! terraform -chdir="$dir" validate -no-color >/dev/null 2>&1; then
+  init
+  if ! out=$(terraform -chdir="$dir" validate -no-color 2>&1); then
+    printf 'terraform validate failed in %s:\n%s\n' "$dir" "$out" >&2
+    exit 2
+  fi
 fi
 
 exit 0
