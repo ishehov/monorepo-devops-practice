@@ -28,6 +28,9 @@ variable "image_file_id" {
   type        = string
 }
 
+# Not used yet: main.tf still calls file("~/.ssh/id_ed25519.pub"). Phase 1 switches it to
+# trimspace(var.ssh_public_key) and removes this ignore (see docs/STATUS.md open items).
+# tflint-ignore: terraform_unused_declarations
 variable "ssh_public_key" {
   description = "SSH public key"
   type        = string

@@ -14,3 +14,5 @@ node_modules/
 *.tfplan
 crash.log
 crash.*.log
+# Lock files belong to roots (envs/), not modules; the fmt/validate hook inits modules locally.
+infra/terraform/modules/**/.terraform.lock.hcl

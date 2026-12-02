@@ -17,9 +17,13 @@ infra/terraform/
   envs/proxmox-shared              shared Proxmox resources (cloud image download)
   envs/dev, envs/test              one root per env, local state for now (S3 in Phase 1)
 infra/ansible/                     LEGACY roles/inventories from the manual setup; reworked in Phase 2
-.github/workflows/ci.yml           path-filtered test + build-once to GHCR, `ci-ok` gate
-docs/                              PLAN.md, STATUS.md, adr/
-.claude/settings.json              permission deny rules (see Hard rules)
+.github/workflows/ci.yml           app test/build + infra lint gates, all behind `ci-ok`
+.github/dependabot.yml             weekly: actions, npm, docker
+.tflint.hcl, .checkov.yaml         lint config (CI)
+docs/                              PLAN.md, STATUS.md, adr/ (0000-template.md)
+.claude/settings.json              permission deny rules + hook registration
+.claude/hooks/                     guard-bash.sh, tf-fmt-validate.sh, tests/
+.claude/skills/                    /recap, /infra-review
 ```
 
 The target layout is in `docs/PLAN.md` § Repo layout. Don't create target directories before the phase that needs them.
@@ -66,13 +70,20 @@ docker compose up -d --build        # local stack: http://localhost:8080, API :3
 
 - Run `terraform apply` or `destroy` in any form (including `-chdir=…`, `plan -out` + `apply`, or via scripts/make). The same goes for commands that change state: `state rm|mv|push`, `import`, `taint`, `force-unlock`.
 - Run `kubectl delete`. Run `ansible-playbook` without `--check`.
-- Read, print, grep or copy `*.tfvars`, `*.tfstate*`, `.env` / `.env.*`, or Ansible vault files (`*vault*.yml`). That includes shell commands like `cat`/`grep` and `terraform output -json`/`terraform show` of state.
+- Read, print, grep or copy `*.tfvars`, `*.tfstate*`, `.env` / `.env.*`, or Ansible vault files (`*vault*.yml`). That includes shell commands like `cat`/`grep`, `terraform show`, `terraform state pull|show`, `terraform console` and `terraform output -json|-raw`. Plain `terraform output` is fine (it redacts sensitive values).
 - Push to `main`, force-push, or push / open a PR without being asked.
 - Hold, request or hard-code Proxmox/AWS credentials.
 
 If a task needs one of these, **stop and hand it to the human** with the exact command to run.
 
-`.claude/settings.json` enforces part of this. Its `Read`/`Edit` deny rules cover Claude's file tools, not the shell, and `ansible-playbook` is set to `ask`. The rules above apply regardless of what the settings happen to catch.
+Enforcement: `.claude/settings.json` deny rules cover Claude's file tools and command prefixes. `.claude/hooks/guard-bash.sh` checks every shell command string, so it also catches `cd x && terraform apply`, secret paths in `cat`/`grep`, and `ansible-playbook` without `--check`. Both are string checks with gaps (wrapper scripts, `make`). The rules above apply regardless of what they happen to catch. Never edit the hooks or settings to get around a block.
+
+## Hooks & skills
+
+- **`guard-bash.sh`** (PreToolUse, Bash): blocks hard-rule violations with exit 2 and says why. It matches the whole command text, so false positives are expected (e.g. a heredoc or `git log` that merely mentions `terraform apply` or `*.tfvars`). Use the Edit/Write tools for such text, or hand the command to the human. Tests: `bash .claude/hooks/tests/guard-bash.test.sh`. Add a case for every rule change; CI runs it.
+- **`tf-fmt-validate.sh`** (PostToolUse, Edit/Write): after a `.tf` edit, runs `terraform fmt` on the file and `validate` in its directory (`init -backend=false` first if needed). Errors come back to the agent; fix them before moving on.
+- **`/recap`**: reads STATUS.md, git and open PRs, and says where we stopped. Start every session after a break with it.
+- **`/infra-review`**: checklist review of an infra diff or a pasted `terraform plan`. Run it before opening an infra PR.
 
 ## Session log rule
 
@@ -85,4 +96,4 @@ If a task needs one of these, **stop and hand it to the human** with the exact c
 **Next**     the single next step, concrete enough to start cold
 ```
 
-Every session after a break starts by reading `docs/STATUS.md` and `git log --oneline -15` and saying where we stopped.
+Every session after a break starts with `/recap`.
