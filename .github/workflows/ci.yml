@@ -11,9 +11,15 @@ on:
 permissions:
   contents: read
 
+# One run per ref. PR runs are superseded by newer pushes; main is never
+# cancelled mid-way (it may be pushing images to GHCR).
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   changes:
-    name: Detect changed applications
+    name: Detect changes
     runs-on: ubuntu-latest
 
     permissions:
@@ -22,13 +28,16 @@ jobs:
 
     outputs:
       apps: ${{ steps.filter.outputs.changes }}
+      terraform: ${{ steps.infra.outputs.terraform }}
+      ansible: ${{ steps.infra.outputs.ansible }}
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 
+      # Its `changes` output drives the app matrix: only app filters belong here.
       - name: Detect changed applications
         uses: dorny/paths-filter@d1c1ffe0248fe513906c8e24db8ea791d46f8590 # v3.0.3
         id: filter
@@ -39,6 +48,20 @@ jobs:
               - '.github/workflows/**'
             frontend:
               - 'apps/frontend/**'
+              - '.github/workflows/**'
+
+      - name: Detect changed infrastructure
+        uses: dorny/paths-filter@d1c1ffe0248fe513906c8e24db8ea791d46f8590 # v3.0.3
+        id: infra
+        with:
+          filters: |
+            terraform:
+              - 'infra/terraform/**'
+              - '.tflint.hcl'
+              - '.checkov.yaml'
+              - '.github/workflows/**'
+            ansible:
+              - 'infra/ansible/**'
               - '.github/workflows/**'
 
   test:
@@ -58,10 +81,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
           cache: npm
@@ -90,21 +113,21 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - name: Log in to GHCR
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build ${{ matrix.app }} container image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: ./apps/${{ matrix.app }}
           file: ./apps/${{ matrix.app }}/Dockerfile
@@ -118,6 +141,151 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.app }}
           cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('type=gha,mode=max,scope={0}', matrix.app) || '' }}
 
+  terraform-fmt:
+    name: Terraform fmt
+    needs: changes
+    if: needs.changes.outputs.terraform == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+
+      - name: terraform fmt -check
+        run: terraform fmt -check -recursive -diff infra/terraform
+
+  terraform:
+    name: Terraform validate + tflint (${{ matrix.root }})
+    needs: changes
+    if: needs.changes.outputs.terraform == 'true'
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        root:
+          - envs/proxmox-shared
+          - envs/dev
+          - envs/test
+          - modules/proxmox-vm
+
+    env:
+      DIR: infra/terraform/${{ matrix.root }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+
+      # The configs call file("~/.ssh/id_ed25519.pub"); validate evaluates it.
+      # A throwaway key lets validate run. Removing file() from the module is Phase 1.
+      - name: Create throwaway SSH key for validate
+        run: |
+          mkdir -p ~/.ssh
+          ssh-keygen -t ed25519 -N "" -q -f ~/.ssh/id_ed25519
+
+      - name: terraform init (no backend)
+        run: terraform -chdir="$DIR" init -backend=false -input=false
+
+      - name: terraform validate
+        run: terraform -chdir="$DIR" validate
+
+      - name: Set up TFLint
+        uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
+
+      - name: tflint
+        run: |
+          tflint --init --config="$GITHUB_WORKSPACE/.tflint.hcl"
+          tflint --chdir="$DIR" --config="$GITHUB_WORKSPACE/.tflint.hcl" --format=compact
+
+  checkov:
+    name: Checkov
+    needs: changes
+    if: needs.changes.outputs.terraform == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Run Checkov
+        uses: bridgecrewio/checkov-action@99bb2caf247dfd9f03cf984373bc6043d4e32ebf # v12.1347.0
+        with:
+          config_file: .checkov.yaml
+
+  ansible-lint:
+    name: ansible-lint (non-blocking until Phase 2)
+    needs: changes
+    if: needs.changes.outputs.ansible == 'true'
+    runs-on: ubuntu-latest
+    # Legacy roles are reworked in Phase 2; this becomes blocking (and part of ci-ok) then.
+    continue-on-error: true
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Run ansible-lint
+        uses: ansible/ansible-lint@b5609548ec49df35aabb89b6cb71de8f398cd195 # v26.11.1
+        with:
+          working_directory: infra/ansible
+
+  trivy:
+    name: Trivy (deps + Dockerfiles)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Scan app dependencies
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: apps
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+
+      - name: Scan Dockerfiles
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: apps
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+          skip-setup-trivy: true
+
+  repo-lint:
+    name: Workflows + agent guardrails
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # The image bundles shellcheck, so run: steps are checked too.
+      - name: actionlint
+        uses: docker://rhysd/actionlint:1.7.12
+        with:
+          args: -color
+
+      - name: shellcheck hooks
+        run: shellcheck .claude/hooks/*.sh .claude/hooks/tests/*.sh
+
+      - name: Guard hook tests
+        run: bash .claude/hooks/tests/guard-bash.test.sh
+
   ci-ok:
     name: CI OK
     runs-on: ubuntu-latest
@@ -125,32 +293,45 @@ jobs:
       - changes
       - test
       - build
+      - terraform-fmt
+      - terraform
+      - checkov
+      - trivy
+      - repo-lint
     if: always()
 
     steps:
       - name: Check CI results
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
-          TEST_RESULT: ${{ needs.test.result }}
-          BUILD_RESULT: ${{ needs.build.result }}
+          RESULTS: >-
+            test=${{ needs.test.result }}
+            build=${{ needs.build.result }}
+            terraform-fmt=${{ needs.terraform-fmt.result }}
+            terraform=${{ needs.terraform.result }}
+            checkov=${{ needs.checkov.result }}
+            trivy=${{ needs.trivy.result }}
+            repo-lint=${{ needs.repo-lint.result }}
         run: |
           set -euo pipefail
 
-          echo "Changes: ${CHANGES_RESULT}"
-          echo "Tests:   ${TEST_RESULT}"
-          echo "Build:   ${BUILD_RESULT}"
-
+          echo "changes=${CHANGES_RESULT}"
           if [[ "$CHANGES_RESULT" != "success" ]]; then
             echo "::error::Change detection did not succeed"
             exit 1
           fi
 
-          for result in "$TEST_RESULT" "$BUILD_RESULT"; do
+          failed=0
+          for pair in $RESULTS; do
+            echo "$pair"
+            result=${pair#*=}
             if [[ "$result" != "success" && "$result" != "skipped" ]]; then
-              echo "::error::A required CI stage failed or was cancelled"
-              exit 1
+              echo "::error::${pair%%=*} failed or was cancelled"
+              failed=1
             fi
           done
 
+          if (( failed )); then
+            exit 1
+          fi
           echo "CI passed"
-

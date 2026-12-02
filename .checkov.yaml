@@ -1,0 +1,10 @@
+# Checkov config for CI. Every skip-check needs a reason comment.
+directory:
+  - infra/terraform
+  - .github/workflows
+framework:
+  - terraform
+  - github_actions
+compact: true
+quiet: true
+download-external-modules: false
