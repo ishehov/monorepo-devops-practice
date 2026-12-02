@@ -39,7 +39,7 @@ jobs:
 
       # Its `changes` output drives the app matrix: only app filters belong here.
       - name: Detect changed applications
-        uses: dorny/paths-filter@d1c1ffe0248fe513906c8e24db8ea791d46f8590 # v3.0.3
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         with:
           filters: |
@@ -51,7 +51,7 @@ jobs:
               - '.github/workflows/**'
 
       - name: Detect changed infrastructure
-        uses: dorny/paths-filter@d1c1ffe0248fe513906c8e24db8ea791d46f8590 # v3.0.3
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: infra
         with:
           filters: |
